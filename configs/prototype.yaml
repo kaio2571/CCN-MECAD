@@ -1,6 +1,6 @@
 project:
   name: CCN-MECAD
-  version: 0.1.0
+  version: 0.2.0
   seed: 42
 
 runtime:
@@ -19,15 +19,22 @@ model:
   memory_slots: 16
   dropout: 0.1
   router_temperature: 1.0
+  router_state_dim: 64
+  router_strategy: top_k
+  router_use_context: true
+  expert_choice_capacity_factor: 1.25
+  adaptive_memory_enabled: true
 
 router:
   strategy: top_k
-  top_k: 2
+  capacity_factor: 1.25
+  use_context: true
   load_balance_weight: 0.01
-  entropy_weight: 0.0
+  z_loss_weight: 0.001
 
 memory:
   working_memory_slots: 16
+  adaptive_associative_enabled: true
   episodic_memory_enabled: false
   semantic_memory_enabled: false
 

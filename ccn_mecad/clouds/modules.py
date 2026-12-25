@@ -17,7 +17,9 @@ class LinguisticCloud(nn.Module):
         self.state_gate = nn.Linear(state_dim, hidden_dim)
         self.down = nn.Linear(hidden_dim, d_model)
 
-    def forward(self, x: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, x: torch.Tensor, state: torch.Tensor, memory_context: torch.Tensor | None = None
+    ) -> torch.Tensor:
         hidden = F.gelu(self.up(x)) * torch.sigmoid(self.state_gate(state))
         return self.down(hidden)
 
@@ -32,7 +34,9 @@ class ConceptualCloud(nn.Module):
         self.state_gate = nn.Linear(state_dim, hidden_dim)
         self.down = nn.Linear(hidden_dim, d_model)
 
-    def forward(self, x: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, x: torch.Tensor, state: torch.Tensor, memory_context: torch.Tensor | None = None
+    ) -> torch.Tensor:
         interaction = self.left(x) * torch.sigmoid(self.right(x) + self.state_gate(state))
         return self.down(F.gelu(interaction))
 
@@ -47,7 +51,9 @@ class PlanningCloud(nn.Module):
         self.update_gate = nn.Linear(d_model + state_dim, hidden_dim)
         self.output_projection = nn.Linear(hidden_dim, d_model)
 
-    def forward(self, x: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, x: torch.Tensor, state: torch.Tensor, memory_context: torch.Tensor | None = None
+    ) -> torch.Tensor:
         joined = torch.cat((x, state), dim=-1)
         candidate = F.gelu(self.input_projection(x) + self.state_projection(state))
         gate = torch.sigmoid(self.update_gate(joined))
@@ -55,11 +61,7 @@ class PlanningCloud(nn.Module):
 
 
 class MemoryCloud(nn.Module):
-    """Reads from a small learned latent slot bank.
-
-    These slots are trainable model parameters, not persistent episodic memory.
-    External conversation/event memory is a later milestone.
-    """
+    """Memory reader combining learned semantic slots and online associative reads."""
 
     def __init__(
         self,
@@ -76,10 +78,14 @@ class MemoryCloud(nn.Module):
         nn.init.xavier_uniform_(self.keys)
         nn.init.xavier_uniform_(self.values)
 
-    def forward(self, x: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, x: torch.Tensor, state: torch.Tensor, memory_context: torch.Tensor | None = None
+    ) -> torch.Tensor:
         query = self.query(torch.cat((x, state), dim=-1))
         attention = torch.softmax(query @ self.keys.t() / math.sqrt(self.d_model), dim=-1)
         retrieved = attention @ self.values
+        if memory_context is not None:
+            retrieved = retrieved + memory_context
         return self.output(retrieved)
 
 

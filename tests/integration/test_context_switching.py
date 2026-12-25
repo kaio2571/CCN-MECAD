@@ -14,7 +14,6 @@ def test_sequence_contains_context_switch_and_delayed_instructions():
     tokens, labels = make_context_switching_data(128, seed=23)
     first_task = tokens[:, FIRST_TASK_MARKER_POSITION] - 10
     second_task = tokens[:, SECOND_TASK_MARKER_POSITION] - 10
-
     assert tokens.shape == (128, 26)
     assert torch.all(first_task != second_task)
     assert torch.all((first_task >= 0) & (first_task < 4))
@@ -32,14 +31,16 @@ def test_context_switch_data_is_reproducible_and_supports_trailing_distractors()
     assert torch.all((first_x[:, 26:] >= 6) & (first_x[:, 26:] <= 9))
 
 
-def test_routing_analysis_reports_task_conditioned_preferences():
+def test_routing_analysis_reports_actual_assignment_coverage_and_loads():
     router = DynamicNeuralRouter(8, 8, num_clouds=4, active_clouds=2)
     routing = router(torch.randn(16, 26, 8), torch.randn(16, 26, 8))
     task_ids = torch.arange(16).remainder(4)
     report = summarize_routing_by_task(routing, task_ids, marker_position=25)
-
     assert set(report["per_task"]) == {"0", "1", "2", "3"}
     assert 0.0 <= report["primary_cloud_task_mutual_information_normalized"] <= 1.0
+    assert report["assignment_coverage"] == 1.0
     for values in report["per_task"].values():
-        assert sum(values["primary_cloud_counts"]) == values["samples"]
-        assert abs(sum(values["top_k_selection_fraction"]) - 1.0) < 1e-5
+        assert values["assigned_samples"] == values["samples"]
+        assert abs(values["assignment_coverage"] - 1.0) < 1e-6
+        assert len(values["cloud_assignment_counts"]) == 4
+        assert abs(values["mean_assignments_per_sample"] - 2.0) < 1e-6
