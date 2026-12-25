@@ -29,7 +29,7 @@ DenseAllCloudsBaseline and CCN-MECAD share the same modules and have exactly the
 - Dense control evaluates all four clouds for every token and weights all outputs with full router probabilities.
 - CCN-MECAD uses Top-K sparse dispatch.
 
-This isolates sparse execution policy while holding architecture and parameter count constant.
+This isolates dispatch sparsity while preserving the same selected function, architecture, weights, and parameter count.
 
 ### Architectural ablation
 

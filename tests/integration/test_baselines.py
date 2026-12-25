@@ -42,9 +42,25 @@ def test_dense_all_clouds_is_parameter_matched_to_sparse_ccn():
     config = tiny_config()
     dense = DenseAllCloudsBaseline(config)
     sparse = CCNMECAD(config)
-    dense_count = sum(parameter.numel() for parameter in dense.parameters())
-    sparse_count = sum(parameter.numel() for parameter in sparse.parameters())
-    assert dense_count == sparse_count
+    assert sum(p.numel() for p in dense.parameters()) == sum(
+        p.numel() for p in sparse.parameters()
+    )
+
+
+def test_dense_and_sparse_paths_preserve_same_function():
+    config = tiny_config()
+    torch.manual_seed(17)
+    sparse = CCNMECAD(config).eval()
+    torch.manual_seed(17)
+    dense = DenseAllCloudsBaseline(config).eval()
+    tokens = torch.randint(0, config.vocab_size, (3, 26))
+
+    sparse_output = sparse(tokens)
+    dense_output = dense(tokens)
+
+    assert torch.equal(sparse_output.routing.indices, dense_output.routing.indices)
+    assert torch.allclose(sparse_output.routing.weights, dense_output.routing.weights)
+    assert torch.allclose(sparse_output.logits, dense_output.logits, atol=2e-5, rtol=2e-5)
 
 
 def test_dense_all_clouds_executes_every_cloud_and_backpropagates():

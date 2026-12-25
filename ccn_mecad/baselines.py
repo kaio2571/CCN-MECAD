@@ -53,11 +53,12 @@ class DenseSequenceBaseline(nn.Module):
 
 
 class DenseAllCloudsBaseline(CCNMECAD):
-    """Parameter-identical control that evaluates every cloud for every token.
+    """Parameter-identical control that computes every cloud for every token.
 
-    It retains the same embedding, shared substrate, context state, router,
-    clouds, integration, and readout as CCN-MECAD. The execution policy differs:
-    all clouds run and their full softmax probabilities weight their outputs.
+    It preserves the exact same Top-K indices and weights as CCN-MECAD, but
+    evaluates every cloud before gathering only the selected outputs. Therefore
+    the mathematical function and trainable parameter count match; the intended
+    difference is the amount of cloud computation actually executed.
     """
 
     def forward(
@@ -78,12 +79,17 @@ class DenseAllCloudsBaseline(CCNMECAD):
         d_model = shared.shape[-1]
         flat_shared = shared.reshape(-1, d_model)
         flat_states = state_sequence.reshape(-1, self.config.context_state_dim)
+
+        # Dense control: all cloud forwards run on all token rows.
         cloud_outputs = [cloud(flat_shared, flat_states) for cloud in self.clouds]
         stacked = torch.stack(cloud_outputs, dim=1)
-        dense_weights = routing.probabilities.reshape(
-            batch_size * time_steps, self.config.num_clouds
-        )
-        mixed = (stacked * dense_weights.unsqueeze(-1)).sum(dim=1)
+
+        # Preserve the sparse model's exact Top-K selection and normalized weights.
+        indices = routing.indices.reshape(-1, self.config.active_clouds)
+        weights = routing.weights.reshape(-1, self.config.active_clouds)
+        gather_indices = indices.unsqueeze(-1).expand(-1, -1, d_model)
+        selected_outputs = stacked.gather(dim=1, index=gather_indices)
+        mixed = (selected_outputs * weights.unsqueeze(-1)).sum(dim=1)
         mixed = mixed.reshape(batch_size, time_steps, d_model)
 
         integrated = self.integration_norm(shared + self.integration(mixed))

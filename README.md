@@ -107,11 +107,11 @@ Task instructions represent parity, first-bit recall, delayed XOR, or majority. 
 
 | Baseline | Purpose | Parameter matching |
 |---|---|---|
-| DenseAllClouds | Evaluate every cloud for every token using full router probabilities | **Exact match** with CCN-MECAD |
+| DenseAllClouds | Evaluate every cloud for every token but retain only the same Top-K outputs | **Exact match** with CCN-MECAD |
 | CCN-MECAD | Evaluate only Top-K selected clouds per token | Reference |
 | IndependentClouds | Remove the shared substrate | Architectural ablation; count is reported, not assumed equal |
 
-The primary comparison is DenseAllClouds versus CCN-MECAD. They use the same model modules and trainable parameter count; only dense versus sparse cloud execution differs. IndependentClouds isolates the shared-substrate question and is not a parameter-matched control.
+The primary comparison is DenseAllClouds versus CCN-MECAD. They use the same model modules, Top-K indices, selected weights, and trainable parameter count. The dense control computes unselected cloud outputs and discards them, isolating execution cost. IndependentClouds isolates the shared-substrate question and is not a parameter-matched control.
 
 ## Routing diagnostics
 
