@@ -1,7 +1,7 @@
 # CCN-MECAD
 ### Contextual Cloud Neural Network — Modular Adaptive Cognition Engine
 
-**Status:** M1 implementation and controlled benchmark runner published; scientific evaluation pending  
+**Status:** M1 code implemented; 16 CPU tests and smoke benchmarks passing; scientific evaluation pending  
 **Version:** 0.1.0  
 **License:** GPL-3.0-or-later
 
@@ -165,5 +165,7 @@ These works motivate components; they do not prove that the combined architectur
 - [Modular Networks: Learning to Decompose Neural Computation](https://arxiv.org/abs/1806.04365)
 - [Pathways: Asynchronous Distributed Dataflow for ML](https://arxiv.org/abs/2203.12533)
 - [Switch Transformers](https://arxiv.org/abs/2101.03961)
+
+![CCN-MECAD CI](https://github.com/kaio2571/CCN-MECAD/actions/workflows/ci.yml/badge.svg?branch=main)
 
 **Repository:** https://github.com/kaio2571/CCN-MECAD

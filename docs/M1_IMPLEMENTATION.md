@@ -9,10 +9,20 @@
 - Selected outputs are combined with router weights and fused with the shared representation.
 - A sequence-classification head supports end-to-end training.
 - Synthetic data contains two episodes with a guaranteed task switch, payloads, distractors, and delayed task markers.
-- DenseAllCloudsBaseline is parameter-identical to CCN-MECAD and evaluates every cloud for every token.
+- DenseAllCloudsBaseline is parameter-identical to CCN-MECAD. It computes every cloud for every token, then retains the same Top-K outputs and weights as the sparse model.
 - IndependentCloudBaseline removes the shared substrate as an architectural ablation.
 - Routing analysis reports task-conditioned assignments, probabilities, entropy, and normalized mutual information.
-- Tests cover gradients, state carry, context-switch generation, routing diagnostics, and exact dense/sparse parameter count.
+- Tests cover gradients, state carry, context-switch generation, routing diagnostics, dense/sparse output equivalence, and exact parameter-count matching.
+
+## Automated validation
+
+GitHub Actions run 7 (commit 855053168313148bf3ebf40b53e896619df5aa54) completed successfully:
+- Python source compilation: passed.
+- Test suite: **16 passed**.
+- Model smoke test: passed.
+- Baseline comparison smoke test: passed.
+
+The CI baseline run uses one seed and two optimizer steps. Its accuracy, routing, and latency values are smoke-test diagnostics only; they are not scientific evidence of learned specialization or speedup.
 
 ## Deliberate limitations
 - The first prototype is a sequence classifier, not a conversational language model.
@@ -35,4 +45,5 @@ python scripts/compare_baselines.py --device cpu --steps 300 --samples 4096 --ba
 Record hardware, software versions, commit SHA, seeds, and configuration with benchmark results.
 
 ## Acceptance status
-The core tests and smoke test passed in GitHub Actions. A prior baseline-comparison smoke test also passed. The expanded delayed-instruction benchmark and routing-analysis changes require their own CI run. M1 scientific acceptance remains pending multi-seed performance, specialization, and target-hardware measurements.
+
+The M1 implementation and CPU CI are validated. M1 scientific acceptance remains pending the full multi-seed experiment, stable task-conditioned specialization analysis, context-state ablations, and target-hardware measurements. No efficiency or superiority claim is made yet.
