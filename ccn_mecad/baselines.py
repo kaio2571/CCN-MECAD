@@ -9,7 +9,7 @@ from torch import nn
 from ccn_mecad.clouds.modules import build_clouds
 from ccn_mecad.cognition.context_state import ContextStateNetwork
 from ccn_mecad.config import ModelConfig
-from ccn_mecad.model import CCNOutput
+from ccn_mecad.model import CCNOutput, CCNMECAD
 from ccn_mecad.routing.router import DynamicNeuralRouter
 
 
@@ -48,20 +48,61 @@ class DenseSequenceBaseline(nn.Module):
         )
 
     @staticmethod
-    def classification_loss(
-        output: DenseBaselineOutput,
-        targets: torch.Tensor,
-    ) -> torch.Tensor:
+    def classification_loss(output: DenseBaselineOutput, targets: torch.Tensor) -> torch.Tensor:
         return nn.functional.cross_entropy(output.logits, targets)
 
 
-class IndependentCloudBaseline(nn.Module):
-    """Sparse clouds with a shared controller but no shared feature substrate.
+class DenseAllCloudsBaseline(CCNMECAD):
+    """Parameter-identical control that evaluates every cloud for every token.
 
-    This control isolates the effect of the reusable Shared Neural Substrate:
-    every cloud receives the embedding directly, while state and router remain
-    matched to the full CCN-MECAD model.
+    It retains the same embedding, shared substrate, context state, router,
+    clouds, integration, and readout as CCN-MECAD. The execution policy differs:
+    all clouds run and their full softmax probabilities weight their outputs.
     """
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        initial_state: torch.Tensor | None = None,
+        return_hidden_states: bool = False,
+    ) -> CCNOutput:
+        if input_ids.ndim != 2 or input_ids.shape[1] == 0:
+            raise ValueError("input_ids must have shape [batch, nonzero_time]")
+
+        batch_size, time_steps = input_ids.shape
+        embedded = self.token_embedding(input_ids.long())
+        shared = self.shared_substrate(embedded)
+        state_sequence, final_state = self.context_state(shared, initial_state)
+        routing = self.router(shared, state_sequence)
+
+        d_model = shared.shape[-1]
+        flat_shared = shared.reshape(-1, d_model)
+        flat_states = state_sequence.reshape(-1, self.config.context_state_dim)
+        cloud_outputs = [cloud(flat_shared, flat_states) for cloud in self.clouds]
+        stacked = torch.stack(cloud_outputs, dim=1)
+        dense_weights = routing.probabilities.reshape(
+            batch_size * time_steps, self.config.num_clouds
+        )
+        mixed = (stacked * dense_weights.unsqueeze(-1)).sum(dim=1)
+        mixed = mixed.reshape(batch_size, time_steps, d_model)
+
+        integrated = self.integration_norm(shared + self.integration(mixed))
+        summary = torch.cat((integrated[:, -1, :], final_state), dim=-1)
+        logits = self.classifier(torch.tanh(self.summary(summary)))
+
+        from ccn_mecad.model import CLOUD_NAMES
+
+        return CCNOutput(
+            logits=logits,
+            final_state=final_state,
+            routing=routing,
+            active_clouds=CLOUD_NAMES,
+            hidden_states=integrated if return_hidden_states else None,
+        )
+
+
+class IndependentCloudBaseline(nn.Module):
+    """Sparse clouds without a shared feature substrate (not parameter matched)."""
 
     def __init__(self, config: ModelConfig) -> None:
         super().__init__()

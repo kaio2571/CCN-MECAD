@@ -1,8 +1,9 @@
-"""Compare dense, independent-cloud, and full CCN-MECAD models."""
+"""Compare parameter-matched dense and sparse clouds across reproducible seeds."""
 from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import time
 from pathlib import Path
 from typing import Any
@@ -10,20 +11,21 @@ from typing import Any
 import torch
 import yaml
 
-from ccn_mecad.baselines import DenseSequenceBaseline, IndependentCloudBaseline
+from ccn_mecad.baselines import DenseAllCloudsBaseline, IndependentCloudBaseline
 from ccn_mecad.config import ModelConfig
 from ccn_mecad.model import CCNMECAD
+from ccn_mecad.routing.analysis import summarize_routing_by_task
 from ccn_mecad.training.synthetic import make_context_switching_data
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/prototype.yaml")
-    parser.add_argument("--steps", type=int, default=100)
-    parser.add_argument("--samples", type=int, default=2048)
+    parser.add_argument("--steps", type=int, default=300)
+    parser.add_argument("--samples", type=int, default=4096)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seeds", default="42,43,44")
     parser.add_argument("--output", default="results/baseline_comparison.json")
     return parser.parse_args()
 
@@ -64,13 +66,9 @@ def train_and_evaluate(
         indices = torch.randint(0, train_x.shape[0], (batch_size,), generator=generator)
         batch_x = train_x[indices].to(device)
         batch_y = train_y[indices].to(device)
-
         optimizer.zero_grad(set_to_none=True)
         output = model(batch_x)
-        if isinstance(model, DenseSequenceBaseline):
-            loss = model.classification_loss(output, batch_y)
-        else:
-            loss = model.classification_loss(output, batch_y, load_balance_weight)
+        loss = model.classification_loss(output, batch_y, load_balance_weight)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
@@ -79,29 +77,49 @@ def train_and_evaluate(
     training_seconds = time.perf_counter() - start
     model.eval()
 
-    eval_x = valid_x[: min(128, valid_x.shape[0])].to(device)
-    eval_y = valid_y[: eval_x.shape[0]].to(device)
+    eval_count = min(256, valid_x.shape[0])
+    eval_x = valid_x[:eval_count].to(device)
+    eval_y = valid_y[:eval_count].to(device)
     with torch.no_grad():
         for _ in range(3):
             model(eval_x)
         synchronize(device)
-        timings = []
-        for _ in range(10):
+        timings: list[float] = []
+        for _ in range(15):
             tick = time.perf_counter()
             model(eval_x)
             synchronize(device)
             timings.append((time.perf_counter() - tick) * 1000.0)
-        prediction = model(eval_x).logits.argmax(dim=-1)
+        output = model(eval_x)
+        prediction = output.logits.argmax(dim=-1)
         accuracy = (prediction == eval_y).float().mean().item()
+
+    task_ids = (eval_x[:, 25] - 10).detach().cpu()
+    per_task_accuracy: dict[str, float] = {}
+    for task_id in range(4):
+        mask = task_ids.to(device) == task_id
+        if mask.any():
+            per_task_accuracy[str(task_id)] = (
+                (prediction[mask] == eval_y[mask]).float().mean().item()
+            )
 
     result: dict[str, Any] = {
         "model": name,
         "parameters": sum(p.numel() for p in model.parameters() if p.requires_grad),
         "training_seconds": round(training_seconds, 4),
         "inference_batch_size": int(eval_x.shape[0]),
-        "inference_latency_ms_median": round(float(torch.tensor(timings).median().item()), 4),
+        "inference_latency_ms_median": round(statistics.median(timings), 4),
+        "inference_latency_ms_p95": round(
+            sorted(timings)[min(len(timings) - 1, int(0.95 * len(timings)))], 4
+        ),
         "validation_accuracy": round(accuracy, 6),
+        "validation_accuracy_by_task": {
+            key: round(value, 6) for key, value in per_task_accuracy.items()
+        },
         "device": str(device),
+        "routing_analysis": summarize_routing_by_task(
+            output.routing, task_ids, marker_position=25
+        ),
     }
     if device.type == "cuda":
         result["peak_device_memory_mb"] = round(
@@ -110,59 +128,98 @@ def train_and_evaluate(
     return result
 
 
+def summarize_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
+    for model_name in sorted({run["model"] for run in runs}):
+        selected = [run for run in runs if run["model"] == model_name]
+        accuracy = [run["validation_accuracy"] for run in selected]
+        latency = [run["inference_latency_ms_median"] for run in selected]
+        summary[model_name] = {
+            "seeds": [run["seed"] for run in selected],
+            "parameters": selected[0]["parameters"],
+            "validation_accuracy_mean": statistics.mean(accuracy),
+            "validation_accuracy_population_std": (
+                statistics.pstdev(accuracy) if len(accuracy) > 1 else 0.0
+            ),
+            "inference_latency_ms_median_mean": statistics.mean(latency),
+        }
+    return summary
+
+
 def main() -> int:
     args = parse_args()
     if min(args.steps, args.samples, args.batch_size) <= 0:
         raise ValueError("steps, samples, and batch-size must be positive")
+    seeds = [int(part.strip()) for part in args.seeds.split(",") if part.strip()]
+    if not seeds:
+        raise ValueError("at least one seed is required")
 
     with Path(args.config).open("r", encoding="utf-8") as stream:
         raw = yaml.safe_load(stream)
     config = ModelConfig(**raw["model"])
     device = resolve_device(args.device)
-    train_x, train_y = make_context_switching_data(args.samples, seed=args.seed)
-    valid_x, valid_y = make_context_switching_data(
-        max(256, args.batch_size * 4), seed=args.seed + 1
-    )
     load_balance_weight = float(raw.get("router", {}).get("load_balance_weight", 0.01))
-
     builders = (
-        ("dense_recurrent", lambda: DenseSequenceBaseline(config)),
-        ("independent_clouds", lambda: IndependentCloudBaseline(config)),
-        ("ccn_mecad", lambda: CCNMECAD(config)),
+        ("dense_all_clouds", DenseAllCloudsBaseline),
+        ("independent_clouds", IndependentCloudBaseline),
+        ("ccn_mecad", CCNMECAD),
     )
-    results = []
-    for name, builder in builders:
-        torch.manual_seed(args.seed)
-        if device.type == "cuda":
-            torch.cuda.reset_peak_memory_stats(device)
-        model = builder()
-        result = train_and_evaluate(
-            name,
-            model,
-            train_x,
-            train_y,
-            valid_x,
-            valid_y,
-            device,
-            args.steps,
-            args.batch_size,
-            args.seed,
-            load_balance_weight,
+
+    all_runs: list[dict[str, Any]] = []
+    parameter_matching: dict[str, Any] = {}
+    for seed in seeds:
+        train_x, train_y = make_context_switching_data(args.samples, seed=seed)
+        valid_x, valid_y = make_context_switching_data(
+            max(512, args.batch_size * 8), seed=seed + 10000
         )
-        results.append(result)
-        print(json.dumps(result, sort_keys=True))
+        torch.manual_seed(seed)
+        dense_model = DenseAllCloudsBaseline(config)
+        torch.manual_seed(seed)
+        ccn_model = CCNMECAD(config)
+        dense_parameters = sum(p.numel() for p in dense_model.parameters())
+        ccn_parameters = sum(p.numel() for p in ccn_model.parameters())
+        parameter_matching[str(seed)] = {
+            "dense_all_clouds": dense_parameters,
+            "ccn_mecad": ccn_parameters,
+            "exact_match": dense_parameters == ccn_parameters,
+        }
+        if dense_parameters != ccn_parameters:
+            raise RuntimeError("Dense-all-clouds control must match CCN-MECAD parameter count")
+
+        del dense_model, ccn_model
+        for name, builder in builders:
+            torch.manual_seed(seed)
+            model = builder(config)
+            if device.type == "cuda":
+                torch.cuda.reset_peak_memory_stats(device)
+            result = train_and_evaluate(
+                name, model, train_x, train_y, valid_x, valid_y,
+                device, args.steps, args.batch_size, seed, load_balance_weight
+            )
+            result["seed"] = seed
+            result["parameter_matched_to_ccn"] = (
+                result["parameters"] == ccn_parameters
+            )
+            all_runs.append(result)
+            print(json.dumps(result, sort_keys=True))
 
     report = {
-        "experiment": "synthetic_context_switching",
-        "seed": args.seed,
-        "steps_per_model": args.steps,
-        "training_samples": args.samples,
-        "results": results,
-        "note": (
-            "Exploratory baseline: parameter counts and runtime are reported, "
-            "but model sizes are not automatically matched. Do not claim superiority "
-            "from this run alone."
-        ),
+        "experiment": "two_stage_context_switch_and_delayed_instruction",
+        "seeds": seeds,
+        "steps_per_model_per_seed": args.steps,
+        "training_samples_per_seed": args.samples,
+        "batch_size": args.batch_size,
+        "device": str(device),
+        "parameter_matching": parameter_matching,
+        "aggregate": summarize_runs(all_runs),
+        "runs": all_runs,
+        "notes": [
+            "dense_all_clouds and ccn_mecad have exactly the same trainable parameters; they differ in dense versus sparse cloud execution",
+            "independent_clouds is an architectural ablation without the shared substrate and is not parameter matched",
+            "routing analysis measures cloud preference at the second task marker after payload and distractors",
+            "task-cloud mutual information is a specialization diagnostic, not proof of useful expertise",
+            "sparse routing is not assumed to be faster; all dispatch and integration overhead is included in latency",
+        ],
     }
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)
