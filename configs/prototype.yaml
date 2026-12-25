@@ -1,0 +1,35 @@
+project:
+  name: CCN-MECAD
+  version: 0.1.0
+  seed: 42
+runtime:
+  device: auto
+  dtype: float32
+  deterministic: true
+model:
+  vocab_size: 8192
+  d_model: 256
+  context_length: 256
+  num_clouds: 4
+  active_clouds: 2
+  shared_operator_dim: 256
+  context_state_dim: 256
+  cloud_hidden_dim: 512
+  dropout: 0.1
+router:
+  strategy: top_k
+  top_k: 2
+  temperature: 1.0
+  load_balance_weight: 0.01
+  entropy_weight: 0.0
+memory:
+  working_memory_slots: 32
+  episodic_memory_enabled: false
+  semantic_memory_enabled: false
+training:
+  batch_size: 1
+  learning_rate: 0.0003
+  weight_decay: 0.01
+  max_steps: 1000
+  gradient_clip_norm: 1.0
+  checkpoint_every: 250
