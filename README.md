@@ -1,7 +1,7 @@
 # CCN-MECAD
 ### Contextual Cloud Neural Network — Modular Adaptive Cognition Engine
 
-**Status:** M1 implementation published; automated validation pending  
+**Status:** M1 core implemented; initial CPU CI passed; baseline CI running  
 **Version:** 0.1.0  
 **License:** GPL-3.0-or-later
 
@@ -124,7 +124,7 @@ can improve capability per parameter or per unit of measured compute over matche
 |---|---|---|
 | M0 | Research plan, architecture specification, project scaffold | Published |
 | M1 | Shared substrate, four clouds, recurrent state, router, classifier, tests | Implemented; validation pending |
-| M2 | Dense and independent-cloud baselines; specialization experiments | Planned |
+| M2 | Dense and independent-cloud baseline runner; quantitative comparisons | Runner implemented; results pending |
 | M3 | Episodic/semantic memory and delayed recall | Planned |
 | M4 | Adaptive routing and measured resource efficiency | Planned |
 | M5 | Tokenizer, language modeling, autoregressive generation | Planned |
