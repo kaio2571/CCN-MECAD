@@ -1,11 +1,46 @@
-"""Placeholder for the first integrated architecture smoke test."""
+"""Run a quick CPU forward/backward validation of the integrated M1 model."""
 from __future__ import annotations
+
+import torch
+
+from ccn_mecad.config import ModelConfig
+from ccn_mecad.model import CCNMECAD
 
 
 def main() -> int:
-    print("CCN-MECAD scaffold is present.")
-    print("Integrated neural modules are not implemented yet.")
-    print("Next: implement shared substrate, clouds, context state, and router.")
+    torch.manual_seed(42)
+    config = ModelConfig(
+        vocab_size=64,
+        d_model=32,
+        context_state_dim=32,
+        cloud_hidden_dim=64,
+        num_clouds=4,
+        active_clouds=2,
+        num_classes=2,
+        memory_slots=8,
+        dropout=0.0,
+    )
+    model = CCNMECAD(config)
+    input_ids = torch.randint(0, config.vocab_size, (4, 12))
+    targets = torch.randint(0, config.num_classes, (4,))
+
+    output = model(input_ids, return_hidden_states=True)
+    loss = model.classification_loss(output, targets)
+    loss.backward()
+
+    if not torch.isfinite(loss):
+        raise RuntimeError("Smoke test produced a non-finite loss")
+    if model.shared_substrate.up.weight.grad is None:
+        raise RuntimeError("Shared substrate did not receive gradients")
+    if model.router.network[-1].weight.grad is None:
+        raise RuntimeError("Router did not receive gradients")
+
+    print("CCN-MECAD M1 smoke test: PASS")
+    print(f"Parameters: {model.parameter_count():,}")
+    print(f"Active clouds: {', '.join(output.active_clouds)}")
+    print(f"Active-parameter estimate: {model.active_parameter_count(output.active_clouds):,}")
+    print(f"Logits shape: {tuple(output.logits.shape)}")
+    print(f"Loss: {loss.item():.6f}")
     return 0
 
 
