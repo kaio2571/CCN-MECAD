@@ -9,42 +9,47 @@ Biological inspiration is limited to functional specialization, integration, rec
 ## Components
 
 ### Shared Neural Substrate (SNS)
-Provides common representation spaces and reusable operators. Shared modules must be registered once, not deep-copied into each cloud. Parameter accounting must distinguish shared and cloud-specific parameters.
+Provides common representation spaces and reusable operators. Shared modules are registered once, not copied into each cloud. Parameter accounting distinguishes shared and cloud-specific parameters.
 
 ### Context State Network (CSN)
-Updates a bounded recurrent state from current input, prior state, and task signal. Initial candidate: GRUCell. The state is a learned computational summary, not an emotion label.
+Updates a bounded recurrent state from current input and prior state. The initial implementation uses GRUCell. The state is a learned computational summary, not an emotion label.
 
 ### Contextual Clouds
 Initial experimental roles:
 - Linguistic: sequence and token transformations.
 - Conceptual: relational and compositional transformations.
 - Planning: ordered subgoal and transition transformations.
-- Memory: memory query/key/value transformations.
+- Memory: associative retrieval and memory-conditioned transformations.
 
-Each cloud accepts a common dimensional interface, returns representations and optional diagnostics, and exposes parameter and compute accounting.
+Each cloud accepts the common token-level interface and returns representations.
 
 ### Dynamic Neural Router (DNR)
-Consumes current representation, context state, and optional task embedding. Returns routing scores, selected indices, weights, and load-balancing statistics.
+The M2 router consumes shared features and optional CSN state. A recurrent GRU state connects decisions across sequence positions. It returns scores, probabilities, Top-K preferences, actual assignment masks, normalized assignment weights, load statistics, load-balance loss, and router z-loss.
 
-Failure modes to test: router collapse, forced uniform routing, routing overhead, and sparse-kernel inefficiency.
+Two routing strategies are available:
+- `top_k`: each token selects a fixed number of clouds.
+- `expert_choice`: each cloud selects a capacity-limited set of tokens; tokens can receive different numbers of cloud assignments or none.
 
-### Memory
-M1 uses in-model working state. Episodic and semantic stores are deferred until context and routing are validated. Later memory retrieval must be evaluated for relevance, precision, recall, latency, and stale/conflicting records.
+The recurrent router is inspired by RMoE but changes its recurrence axis from consecutive MoE layers to token positions in a sequence.
+
+### Adaptive associative memory
+A bounded surprise-gated key/value bank reads prior sequence content and updates one ring-buffer slot per token. It is available to the MemoryCloud alongside the learned latent slot bank. State is transient unless explicitly carried between chunks.
+
+This component is inspired by test-time neural-memory research such as Titans, but is not a Titans reproduction and is not a persistent external episodic store.
 
 ### Integration
-Selected cloud outputs are fused in a common representation space. Compare weighted sum against concatenation plus projection.
+Selected cloud outputs are weighted and fused with the shared representation. Tokens that receive no Expert Choice assignment retain the shared residual path.
 
 ## Processing cycle
 1. Encode input.
-2. Update contextual state.
-3. Compute routing scores.
-4. Select active clouds.
-5. Execute selected cloud transformations and shared operators.
-6. Integrate outputs.
-7. Produce task output.
-8. Update state and record metrics.
-
-Compare per-token, per-chunk, and per-task routing; per-token routing may add dispatch overhead.
+2. Compute shared representation.
+3. Update contextual state.
+4. Update recurrent routing state and compute cloud scores.
+5. Select clouds using Top-K or Expert Choice.
+6. Read/update bounded associative memory.
+7. Execute assigned cloud transformations.
+8. Integrate assigned outputs with the shared residual.
+9. Produce task output and return context, router, and memory states.
 
 ## Parameter-sharing candidates
 - Shared base operator invoked by all clouds.
@@ -55,10 +60,10 @@ Compare per-token, per-chunk, and per-task routing; per-token routing may add di
 Dynamic module merging is deferred until baseline sharing is stable.
 
 ## Open questions
-- Should state update per token, chunk, or task?
-- How represent goals?
-- Which regularizer prevents router collapse without forced equal use?
-- Can shared operators reduce parameters without negative transfer?
+- Should state and routing update per token, chunk, or task?
+- Does the recurrent routing state improve held-out context-switch tasks?
+- Which router strategy offers the best quality/compute tradeoff?
+- Does surprise-gated associative memory improve delayed recall versus static slots and CSN alone?
+- Which regularizer prevents router collapse without forcing semantically meaningless uniform use?
 - Does adaptive routing improve actual latency on target hardware?
-- Which memories should be differentiable or external?
 - How can structural plasticity be made safe and reversible?

@@ -1,4 +1,4 @@
-"""Run a quick CPU forward/backward validation of the integrated M1 model."""
+"""Run a quick CPU forward/backward validation of the integrated M2 model."""
 from __future__ import annotations
 
 import torch
@@ -19,6 +19,7 @@ def main() -> int:
         num_classes=2,
         memory_slots=8,
         dropout=0.0,
+        router_state_dim=16,
     )
     model = CCNMECAD(config)
     input_ids = torch.randint(0, config.vocab_size, (4, 12))
@@ -34,12 +35,15 @@ def main() -> int:
         raise RuntimeError("Shared substrate did not receive gradients")
     if model.router.network[-1].weight.grad is None:
         raise RuntimeError("Router did not receive gradients")
+    if model.adaptive_memory is not None and model.adaptive_memory.key.weight.grad is None:
+        raise RuntimeError("Adaptive associative memory did not receive gradients")
 
-    print("CCN-MECAD M1 smoke test: PASS")
+    print("CCN-MECAD M2 smoke test: PASS")
     print(f"Parameters: {model.parameter_count():,}")
     print(f"Active clouds: {', '.join(output.active_clouds)}")
     print(f"Active-parameter estimate: {model.active_parameter_count(output.active_clouds):,}")
     print(f"Logits shape: {tuple(output.logits.shape)}")
+    print(f"Memory surprise: {output.memory_surprise.mean().item():.6f}")
     print(f"Loss: {loss.item():.6f}")
     return 0
 

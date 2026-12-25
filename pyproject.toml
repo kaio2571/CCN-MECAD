@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ccn-mecad"
-version = "0.1.0"
-description = "Experimental contextual cloud neural network with adaptive modular computation"
+version = "0.2.0"
+description = "Experimental contextual cloud neural network with recurrent sparse routing and adaptive associative memory"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-or-later" }

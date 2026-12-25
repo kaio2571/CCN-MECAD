@@ -1,4 +1,4 @@
-"""Train the M1 model on the deterministic synthetic context-switching task."""
+"""Train the CCN-MECAD M2 prototype on the synthetic context-switching task."""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +21,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--output", default="results/ccn_mecad_m1.pt")
+    parser.add_argument("--router-strategy", choices=("top_k", "expert_choice"))
+    parser.add_argument("--disable-router-context", action="store_true")
+    parser.add_argument("--output", default="results/ccn_mecad_m2.pt")
     return parser.parse_args()
 
 
@@ -41,7 +43,12 @@ def main() -> int:
     torch.manual_seed(args.seed)
     with Path(args.config).open("r", encoding="utf-8") as stream:
         raw_config = yaml.safe_load(stream)
-    config = ModelConfig(**raw_config["model"])
+    router_config = dict(raw_config.get("router", {}))
+    if args.router_strategy:
+        router_config["strategy"] = args.router_strategy
+    if args.disable_router_context:
+        router_config["use_context"] = False
+    config = ModelConfig.from_mappings(raw_config["model"], router_config)
 
     device = resolve_device(args.device)
     model = CCNMECAD(config).to(device)
@@ -53,6 +60,8 @@ def main() -> int:
 
     train_x, train_y = make_context_switching_data(args.samples, seed=args.seed)
     model.train()
+    load_balance_weight = float(router_config.get("load_balance_weight", 0.01))
+    router_z_loss_weight = float(router_config.get("z_loss_weight", 0.001))
     for step in range(1, args.steps + 1):
         indices = torch.randint(0, args.samples, (args.batch_size,))
         batch_x = train_x[indices].to(device)
@@ -63,18 +72,28 @@ def main() -> int:
         loss = model.classification_loss(
             output,
             batch_y,
-            load_balance_weight=float(raw_config.get("router", {}).get("load_balance_weight", 0.01)),
+            load_balance_weight=load_balance_weight,
+            router_z_loss_weight=router_z_loss_weight,
         )
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+        torch.nn.utils.clip_grad_norm_(
+            model.parameters(),
+            max_norm=float(raw_config.get("training", {}).get("gradient_clip_norm", 1.0)),
+        )
         optimizer.step()
 
         if step == 1 or step % 25 == 0 or step == args.steps:
             accuracy = (output.logits.argmax(dim=-1) == batch_y).float().mean().item()
+            mean_surprise = (
+                output.memory_surprise.mean().item()
+                if output.memory_surprise is not None else 0.0
+            )
             print(
-                f"step={step:04d}/{args.steps} "
-                f"loss={loss.item():.4f} accuracy={accuracy:.3f} "
-                f"active={','.join(output.active_clouds)}"
+                f"step={step:04d}/{args.steps} loss={loss.item():.4f} "
+                f"accuracy={accuracy:.3f} "
+                f"router={config.router_strategy} "
+                f"active={','.join(output.active_clouds)} "
+                f"memory_surprise={mean_surprise:.3f}"
             )
 
     model.eval()
@@ -95,6 +114,8 @@ def main() -> int:
             "model_config": config.__dict__,
             "seed": args.seed,
             "validation_accuracy": valid_accuracy,
+            "router_strategy": config.router_strategy,
+            "memory_enabled": config.adaptive_memory_enabled,
         },
         output_path,
     )

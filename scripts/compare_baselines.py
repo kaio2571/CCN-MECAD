@@ -1,4 +1,4 @@
-"""Compare parameter-matched dense and sparse clouds across reproducible seeds."""
+"""Compare M2 dense/sparse cloud execution and routing strategies."""
 from __future__ import annotations
 
 import argparse
@@ -25,8 +25,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--samples", type=int, default=4096)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
-    parser.add_argument("--seeds", default="42,43,44")
-    parser.add_argument("--output", default="results/baseline_comparison.json")
+    parser.add_argument("--seeds", default="42,43,44,45,46")
+    parser.add_argument("--router-strategy", choices=("top_k", "expert_choice"))
+    parser.add_argument("--disable-router-context", action="store_true")
+    parser.add_argument("--output", default="results/m2_comparison.json")
     return parser.parse_args()
 
 
@@ -55,6 +57,7 @@ def train_and_evaluate(
     batch_size: int,
     seed: int,
     load_balance_weight: float,
+    router_z_loss_weight: float,
 ) -> dict[str, Any]:
     model = model.to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=0.01)
@@ -68,7 +71,12 @@ def train_and_evaluate(
         batch_y = train_y[indices].to(device)
         optimizer.zero_grad(set_to_none=True)
         output = model(batch_x)
-        loss = model.classification_loss(output, batch_y, load_balance_weight)
+        loss = model.classification_loss(
+            output,
+            batch_y,
+            load_balance_weight=load_balance_weight,
+            router_z_loss_weight=router_z_loss_weight,
+        )
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
@@ -120,6 +128,10 @@ def train_and_evaluate(
         "routing_analysis": summarize_routing_by_task(
             output.routing, task_ids, marker_position=25
         ),
+        "memory_surprise_mean": (
+            round(output.memory_surprise.mean().item(), 6)
+            if output.memory_surprise is not None else None
+        ),
     }
     if device.type == "cuda":
         result["peak_device_memory_mb"] = round(
@@ -151,14 +163,20 @@ def main() -> int:
     if min(args.steps, args.samples, args.batch_size) <= 0:
         raise ValueError("steps, samples, and batch-size must be positive")
     seeds = [int(part.strip()) for part in args.seeds.split(",") if part.strip()]
-    if not seeds:
-        raise ValueError("at least one seed is required")
+    if not seeds or len(seeds) != len(set(seeds)):
+        raise ValueError("seeds must contain at least one unique integer")
 
     with Path(args.config).open("r", encoding="utf-8") as stream:
         raw = yaml.safe_load(stream)
-    config = ModelConfig(**raw["model"])
+    router_config = dict(raw.get("router", {}))
+    if args.router_strategy:
+        router_config["strategy"] = args.router_strategy
+    if args.disable_router_context:
+        router_config["use_context"] = False
+    config = ModelConfig.from_mappings(raw["model"], router_config)
     device = resolve_device(args.device)
-    load_balance_weight = float(raw.get("router", {}).get("load_balance_weight", 0.01))
+    load_balance_weight = float(router_config.get("load_balance_weight", 0.01))
+    router_z_loss_weight = float(router_config.get("z_loss_weight", 0.001))
     builders = (
         ("dense_all_clouds", DenseAllCloudsBaseline),
         ("independent_clouds", IndependentCloudBaseline),
@@ -194,7 +212,8 @@ def main() -> int:
                 torch.cuda.reset_peak_memory_stats(device)
             result = train_and_evaluate(
                 name, model, train_x, train_y, valid_x, valid_y,
-                device, args.steps, args.batch_size, seed, load_balance_weight
+                device, args.steps, args.batch_size, seed,
+                load_balance_weight, router_z_loss_weight,
             )
             result["seed"] = seed
             result["parameter_matched_to_ccn"] = (
@@ -204,7 +223,12 @@ def main() -> int:
             print(json.dumps(result, sort_keys=True))
 
     report = {
-        "experiment": "two_stage_context_switch_and_delayed_instruction",
+        "experiment": "m2_recurrent_router_expert_choice_and_adaptive_memory",
+        "router_strategy": config.router_strategy,
+        "router_use_context": config.router_use_context,
+        "adaptive_memory_enabled": config.adaptive_memory_enabled,
+        "expert_choice_capacity_factor": config.expert_choice_capacity_factor,
+        "router_z_loss_weight": router_z_loss_weight,
         "seeds": seeds,
         "steps_per_model_per_seed": args.steps,
         "training_samples_per_seed": args.samples,
@@ -214,11 +238,13 @@ def main() -> int:
         "aggregate": summarize_runs(all_runs),
         "runs": all_runs,
         "notes": [
-            "dense_all_clouds and ccn_mecad have exactly the same trainable parameters; they differ in dense versus sparse cloud execution",
-            "independent_clouds is an architectural ablation without the shared substrate and is not parameter matched",
-            "routing analysis measures cloud preference at the second task marker after payload and distractors",
-            "task-cloud mutual information is a specialization diagnostic, not proof of useful expertise",
-            "sparse routing is not assumed to be faster; all dispatch and integration overhead is included in latency",
+            "dense_all_clouds and ccn_mecad use identical modules and assignments; only cloud execution differs",
+            "independent_clouds removes the shared substrate and is not parameter matched",
+            "router recurrence is across sequence positions, an adaptation inspired by layerwise recurrent routing",
+            "expert_choice assigns a capacity-limited token bucket per cloud; tokens may receive zero or multiple clouds",
+            "adaptive associative memory is a bounded surprise-gated fast key/value memory, inspired by but not equivalent to Titans",
+            "mutual information is a routing diagnostic, not proof of useful specialization",
+            "sparse routing is not assumed to be faster; dispatch and memory overhead are included in latency",
         ],
     }
     path = Path(args.output)

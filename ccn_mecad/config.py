@@ -1,7 +1,8 @@
-"""Validated configuration for the CCN-MECAD prototype."""
+"""Validated configuration for the CCN-MECAD research prototype."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any, Mapping
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,11 @@ class ModelConfig:
     memory_slots: int = 16
     dropout: float = 0.1
     router_temperature: float = 1.0
+    router_state_dim: int = 64
+    router_strategy: str = "top_k"
+    router_use_context: bool = True
+    expert_choice_capacity_factor: float = 1.25
+    adaptive_memory_enabled: bool = True
 
     def __post_init__(self) -> None:
         positive = {
@@ -27,6 +33,7 @@ class ModelConfig:
             "active_clouds": self.active_clouds,
             "num_classes": self.num_classes,
             "memory_slots": self.memory_slots,
+            "router_state_dim": self.router_state_dim,
         }
         invalid = [name for name, value in positive.items() if value <= 0]
         if invalid:
@@ -37,3 +44,24 @@ class ModelConfig:
             raise ValueError("dropout must be in the interval [0, 1)")
         if self.router_temperature <= 0.0:
             raise ValueError("router_temperature must be greater than zero")
+        if self.router_strategy not in {"top_k", "expert_choice"}:
+            raise ValueError("router_strategy must be 'top_k' or 'expert_choice'")
+        if self.expert_choice_capacity_factor <= 0.0:
+            raise ValueError("expert_choice_capacity_factor must be greater than zero")
+
+    @classmethod
+    def from_mappings(
+        cls,
+        model_values: Mapping[str, Any],
+        router_values: Mapping[str, Any] | None = None,
+    ) -> "ModelConfig":
+        """Build config while keeping router settings in the YAML router section."""
+        values = dict(model_values)
+        router = dict(router_values or {})
+        if "strategy" in router:
+            values["router_strategy"] = router["strategy"]
+        if "capacity_factor" in router:
+            values["expert_choice_capacity_factor"] = router["capacity_factor"]
+        if "use_context" in router:
+            values["router_use_context"] = router["use_context"]
+        return cls(**values)
