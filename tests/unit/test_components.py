@@ -72,7 +72,8 @@ def test_adaptive_memory_reads_history_and_carries_state_between_chunks():
     assert first.reads.shape == (2, 2, 8)
     assert first.surprise.shape == (2, 2)
     assert torch.allclose(first.reads[:, 0], torch.zeros_like(first.reads[:, 0]))
-    assert first.final_state.valid.all()
+    assert torch.equal(first.final_state.valid.sum(dim=-1), torch.full((2,), 2))
+    assert torch.equal(second.final_state.valid.sum(dim=-1), torch.full((2,), 3))
     assert second.final_state.write_position == 3
     assert torch.isfinite(second.reads).all()
 
