@@ -1,7 +1,7 @@
 # CCN-MECAD
 ### Contextual Cloud Neural Network — Modular Adaptive Cognition Engine
 
-**Status:** M1 core implemented; initial CPU CI passed; baseline CI running  
+**Status:** M1 core and baseline runner implemented; CPU tests passing; benchmark validation pending  
 **Version:** 0.1.0  
 **License:** GPL-3.0-or-later
 

@@ -31,3 +31,6 @@ jobs:
         run: pytest -q
       - name: Run model smoke test
         run: python scripts/run_smoke_test.py
+
+      - name: Smoke-test baseline comparison
+        run: python scripts/compare_baselines.py --device cpu --steps 2 --samples 128 --batch-size 8 --output /tmp/ccn-mecad-baselines.json
