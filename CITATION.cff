@@ -1,0 +1,7 @@
+cff-version: 1.2.0
+message: "If you use CCN-MECAD in research, please cite this project."
+title: "CCN-MECAD: Contextual Cloud Neural Network — Modular Adaptive Cognition Engine"
+type: software
+repository-code: "https://github.com/kaio2571/CCN-MECAD"
+license: "GPL-3.0-or-later"
+version: "0.1.0"
