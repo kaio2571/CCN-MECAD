@@ -1,19 +1,24 @@
 experiment:
-  name: smoke-test
-  description: "Initial architecture validation; not a language benchmark."
+  name: m1-two-stage-context-switch
+  description: "Two episodes; latest task marker arrives after payload and distractors."
   seed: 42
-  output_dir: results/smoke-test
+  output_dir: results/m1-context-switch
+
 dataset:
-  type: synthetic_context_switching
-  train_examples: 2048
-  validation_examples: 256
-  test_examples: 256
-  sequence_length: 32
+  type: two_stage_context_switch
+  train_examples: 4096
+  validation_examples: 512
+  sequence_length: 26
+  payload_bits: 8
+  distractors_per_episode: 4
   num_tasks: 4
-  distractor_probability: 0.15
+  second_task_must_differ: true
+
 evaluation:
   report_routing_counts: true
-  report_routing_entropy: true
+  report_task_conditioned_routing: true
+  report_router_entropy: true
+  report_task_cloud_mutual_information: true
   report_parameter_counts: true
   report_wall_clock: true
   report_peak_memory: true
