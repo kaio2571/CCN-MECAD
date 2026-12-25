@@ -1,274 +1,204 @@
 # CCN-MECAD
 ### Contextual Cloud Neural Network — Modular Adaptive Cognition Engine
 
-**Status:** Research prototype / architecture specification  
-**Version:** 0.1.0 (initial scaffold)  
-**License:** GPL-3.0-or-later (see [LICENSE](LICENSE))
+**Status:** M1 implementation published; automated validation pending  
+**Version:** 0.1.0  
+**License:** GPL-3.0-or-later
 
-CCN-MECAD is an experimental neural architecture project investigating **context-dependent computation through specialized, partially shared neural modules**. Its central hypothesis is that a model can maintain an internal contextual state, route computation to a small subset of functional modules, reuse shared operations across modules, and retrieve memory according to the current task.
+CCN-MECAD is an experimental neural architecture investigating **context-dependent computation through specialized, partially shared neural modules**. The model maintains a recurrent contextual state, routes tokens to a sparse subset of functional clouds, reuses a shared neural substrate, and integrates selected outputs.
 
-This project is inspired by principles studied in biological neural systems—functional specialization, integration, recurrent state, plasticity, and adaptive resource allocation. It does **not** claim to reproduce the human brain, explain subjective experience, or create feelings or consciousness.
+The project draws inspiration from principles studied in biological neural systems—functional specialization, integration, recurrence, and adaptive connectivity. It does **not** claim to reproduce the human brain or to possess emotion, consciousness, or subjective experience.
 
 > **Research principle:** specialize where useful, share where possible, activate what the current context requires, and measure the real computational cost.
 
----
+## What is implemented
 
-## 1. Research goals
+The M1 prototype now contains:
 
-The project investigates whether an integrated architecture combining the following mechanisms can improve capability per parameter and per unit of compute:
+- **Shared Neural Substrate:** one shared representation transformation computed once and consumed by all selected clouds.
+- **Context State Network:** a GRUCell updated from left to right, with state carry between chunks.
+- **Four functional clouds:** linguistic, conceptual, planning, and memory transformations.
+- **Dynamic Neural Router:** state-conditioned Top-K selection for every token position.
+- **Sparse dispatch:** each cloud is called only for token positions routed to it.
+- **Integration and classifier:** selected cloud outputs are weighted and fused with the shared representation.
+- **Synthetic context-switching task:** deterministic data for initial end-to-end training.
+- **Unit and integration tests:** tensor shapes, routing, recurrent state, gradients, and parameter uniqueness.
 
-1. **Shared Neural Substrate (SNS):** reusable neural operators and shared representations used by multiple functional clouds.
-2. **Context State Network (CSN):** recurrent state summarizing task-relevant context, objectives, uncertainty, novelty, and memory demand.
-3. **Contextual Cloud Network (CCN):** specialized neural modules with local parameters and state, connected through explicit interfaces.
-4. **Dynamic Neural Router (DNR):** input- and state-conditioned selection of modules and communication paths.
-5. **Adaptive Memory System (AMS):** working, episodic, and semantic memory with controlled retrieval and consolidation.
-6. **Integration and Generation:** combines selected module outputs into a shared representation and, in later stages, produces language or task outputs.
+The memory cloud currently reads a small trainable latent slot bank. It is **not** yet a persistent episodic or semantic memory system.
 
-These are research components, not claims that every capability is already implemented.
+The current model is a sequence-classification research prototype, **not a conversational language model**. Tokenization for natural language, autoregressive generation, external memory, structural plasticity, and optimized hardware kernels are later milestones.
 
-## 2. Architecture overview
+## Architecture
 
-```text
-Inputs: tokens / observations / objectives / feedback
-                         |
-                         v
-             Shared Neural Substrate
-             (shared representations/operators)
-                         |
-                         v
-              Context State Network
-             (recurrent state z_t)
-                         |
-                         v
-              Dynamic Neural Router
-                (conditional routing)
-                         |
-          +--------------+--------------+
-          |              |              |
-          v              v              v
-     Linguistic       Conceptual      Planning       Memory
-       Cloud            Cloud          Cloud         Cloud
-          |              |              |              |
-          +--------------+--------------+--------------+
-                         |
-               Shared operators / adapters
-                         |
-                         v
-             Integration and readout
-                         |
-                 Output / prediction
-                         |
-                         v
-             State update and learning
-```
+\`\`\`text
+Input token IDs
+      |
+      v
+Token Embeddings
+      |
+      v
+Shared Neural Substrate  <--- computed once
+      |
+      +----------------------------+
+      |                            |
+      v                            v
+Context State Network        Router(features, state)
+      |                            |
+      v                            v
+Per-token recurrent state    Top-K cloud selection
+                                   |
+                 +-----------------+------------------+
+                 |                 |                  |
+                 v                 v                  v
+            Linguistic         Conceptual         Planning / Memory
+              Cloud              Cloud                 Clouds
+                 |                 |                  |
+                 +-----------------+------------------+
+                                   |
+                                   v
+                        Weighted integration
+                                   |
+                                   v
+                         Sequence classifier
+                                   |
+                                   v
+                         Final recurrent state
+\`\`\`
 
-The diagram is conceptual. The first implementation will use a small, fixed set of clouds. Dynamic creation, merging, pruning, and rewiring of modules are future research topics and will not be assumed to work without experiments.
+Routing is performed per token position, not once for the entire sequence. The router conditions on both the shared representation and the recurrent state at that position. Only selected token rows are dispatched to a cloud.
 
-## 3. Core mathematical formulation
+## Quick start
 
-Let:
+Python 3.10+ is required.
 
-- (x_t) be the current input representation;
-- (z_t) be the recurrent contextual state;
-- (g_t) be the active objective or task representation;
-- (M_t) be memory retrieved for the current step;
-- (A_t) be the selected set of modules.
+\`\`\`bash
+git clone https://github.com/kaio2571/CCN-MECAD.git
+cd CCN-MECAD
 
-A first state update can be written as:
+python -m venv .venv
+source .venv/bin/activate
 
-[
-z_t = F_\theta(z_{t-1}, x_t, g_t, M_t)
-]
+pip install -e ".[dev]"
 
-The router computes module scores:
+python scripts/run_smoke_test.py
+pytest -q
+\`\`\`
 
-[
-s_t = R_\phi(x_t, z_t, g_t, M_t)
-]
+Run a short synthetic training experiment:
 
-and selects a sparse set:
+\`\`\`bash
+python scripts/train_synthetic.py --device auto --steps 300
+\`\`\`
 
-[
-A_t = \operatorname{TopK}(s_t, k)
-]
+Options:
 
-The selected modules process the representation:
+- \`--device auto\`: use CUDA/ROCm if the installed PyTorch build reports it, otherwise CPU.
+- \`--device cpu\`: force CPU reference execution.
+- \`--device cuda\`: require a CUDA-compatible PyTorch runtime.
+- \`--config configs/prototype.yaml\`: choose model/training configuration.
+- \`--steps 300\`: number of optimizer updates.
 
-[
-h_t = \operatorname{Integrate}
-\left(
-\{C_i(x_t,z_t;\theta_i): i\in A_t\},
-S(x_t;\theta_s)
-\right)
-]
+The training script saves a checkpoint under \`results/\`, which is ignored by Git.
 
-where (S) denotes shared operations and (C_i) a specialized cloud.
+## Initial configuration
 
-A task-dependent training objective may combine:
+The default prototype uses four clouds, Top-2 routing, a 256-dimensional representation, a 256-dimensional recurrent state, and a small learned memory-slot bank. The actual parameter count is printed by the smoke test; do not infer compute savings from the Top-K value alone.
 
-[
-\mathcal{L} =
-\mathcal{L}_{task}
-+ \lambda_r\mathcal{L}_{routing}
-+ \lambda_c\mathcal{L}_{compute}
-+ \lambda_m\mathcal{L}_{memory}
-+ \lambda_s\mathcal{L}_{sharing}
-]
+The initial hardware target is the AMD Radeon RX 5700 XT (8 GB VRAM), 15 GB system RAM, and Intel i5-12400F. CPU is the correctness baseline. GPU execution depends on the installed PyTorch build. Standard PyTorch does not provide a general Vulkan training backend; ROCm availability for this exact GPU and software stack must be validated independently.
 
-The terms and coefficients must be defined for each experiment. Routing regularization must avoid both **collapse** (one cloud handles everything) and forced uniform usage (all clouds are used even when unnecessary). Compute loss must be measured against actual execution cost, not merely the number of selected modules.
+## Research goals
 
-## 4. Initial experimental scope
+The project investigates whether an integrated architecture combining:
 
-The first milestone is **not** a competitive chat model. It is a controlled proof of architecture.
+1. Shared neural operations.
+2. Recurrent contextual state.
+3. Specialized functional clouds.
+4. State-conditioned sparse routing.
+5. Adaptive memory.
 
-| Item | Initial target |
-|---|---|
-| Framework | Python + PyTorch |
-| Prototype scale | Approximately 20–30M parameters (budget, not yet measured) |
-| Clouds | 4 initial functional clouds |
-| Routing | Top-2 as a baseline; compare other policies |
-| Context window | 128–256 steps/tokens for initial tests |
-| Initial precision | FP32 baseline; evaluate lower precision later |
-| Primary tasks | Routing, memory retrieval, context switching, multi-step synthetic tasks |
-| Hardware target | AMD RX 5700 XT 8 GB, 15 GB RAM, Intel i5-12400F |
+can improve capability per parameter or per unit of measured compute over matched dense and modular baselines.
 
-Hardware acceleration is a hypothesis to validate. Do not assume PyTorch/Vulkan support, GPU training stability, or that the whole model and optimizer state will fit in VRAM. Run a small backend capability test before committing to full training. CPU fallback must remain available.
+## Experimental milestones
 
-## 5. Experimental milestones
+| Milestone | Scope | Status |
+|---|---|---|
+| M0 | Research plan, architecture specification, project scaffold | Published |
+| M1 | Shared substrate, four clouds, recurrent state, router, classifier, tests | Implemented; validation pending |
+| M2 | Dense and independent-cloud baselines; specialization experiments | Planned |
+| M3 | Episodic/semantic memory and delayed recall | Planned |
+| M4 | Adaptive routing and measured resource efficiency | Planned |
+| M5 | Tokenizer, language modeling, autoregressive generation | Planned |
+| M6 | Controlled structural plasticity and module reorganization | Research |
 
-### M0 — Research baseline and reproducibility
-- Freeze terminology and architecture interfaces.
-- Implement dense and independent-module baselines.
-- Define deterministic synthetic datasets and metrics.
-- Record hardware, software, seeds, and training budgets.
+## Required baselines
 
-### M1 — Core architecture
-- Shared substrate and reusable operators.
-- Four cloud modules with a common interface.
-- Context state network.
-- Dynamic router with inspectable routing decisions.
-- Integration/readout layer.
+Every performance claim must be compared against:
 
-### M2 — Controlled specialization
-- Train on tasks with distinct and overlapping skills.
-- Measure specialization, routing entropy, load balance, and interference.
-- Compare independent parameters with shared operators/adapters.
+- **Dense baseline:** a conventional network with a similar parameter budget.
+- **Independent clouds:** specialized modules without shared operators.
+- **Shared clouds with fixed routing:** shared substrate without learned routing.
+- **Full CCN-MECAD:** shared substrate, recurrent state, Top-K routing, and working state.
 
-### M3 — Context and memory
-- Working-memory state.
-- Episodic retrieval and semantic lookup.
-- Context switches, distractors, delayed recall, and multi-step tasks.
-- Evaluate retrieval precision/recall and state persistence.
+Match training data, update count, optimizer, parameter budget, and compute budget where possible. Record mismatches explicitly.
 
-### M4 — Adaptive compute
-- Compare dense, Top-1, Top-2, and adaptive routing.
-- Measure wall-clock latency, throughput, peak RAM/VRAM, parameter count, activated parameters, and energy where available.
-- Include routing overhead and data-transfer costs.
+## Evaluation metrics
 
-### M5 — Language integration
-- Add tokenizer, embeddings, sequence modeling, and autoregressive decoder only after the core architecture passes controlled tests.
-- Compare quality at matched parameter and compute budgets.
-- Document limitations and failure cases.
-
-### M6 — Plasticity and structural adaptation (long-term research)
-- Investigate module growth, pruning, merging, and connection adaptation.
-- Protect against catastrophic forgetting and destructive parameter sharing.
-- Require checkpointing, rollback, and stability tests.
-
-## 6. Required baselines
-
-Every claimed improvement must be compared against appropriately matched controls:
-
-- **Dense baseline:** conventional network with similar parameter count.
-- **Independent clouds:** specialized modules without parameter sharing.
-- **Shared clouds:** specialized modules plus shared substrate.
-- **Full CCN-MECAD:** shared substrate, recurrent context, dynamic routing, and memory.
-
-Match training data, optimizer, number of updates, parameter budget, and compute budget where possible. Report mismatches explicitly.
-
-## 7. Evaluation metrics
-
-- Task accuracy / loss and generalization to held-out combinations.
-- Routing quality, entropy, load balance, and cloud utilization.
-- Shared-parameter reuse and gradient interference.
-- Total and activated parameters.
-- FLOPs or a clearly stated compute proxy.
-- End-to-end latency and throughput.
+- Task accuracy/loss and held-out compositional generalization.
+- Routing counts, entropy, and load balance.
+- Total, unique, and active parameter counts.
+- End-to-end latency (median and p95) and throughput.
 - Peak CPU RAM and GPU VRAM.
-- Memory retrieval precision, recall, and latency.
-- Catastrophic forgetting after sequential tasks.
-- Energy consumption when reliable telemetry is available.
+- Training time, optimizer updates, and gradient norms.
+- Energy only when telemetry is calibrated and reproducible.
 
-**Important:** sparse routing does not automatically save wall-clock time or VRAM. Small sparse operations can be slower than dense kernels; inactive parameters may still occupy memory. Benchmarks must measure actual execution.
+**Important:** sparse routing does not automatically reduce wall-clock time or VRAM. Inactive parameters may remain resident, and dispatch overhead can outweigh saved arithmetic. Only end-to-end measurements can establish efficiency.
 
-## 8. Repository structure
+## Repository layout
 
-```text
+\`\`\`text
 CCN-MECAD/
 ├── README.md
 ├── LICENSE
 ├── CITATION.cff
 ├── pyproject.toml
-├── .gitignore
-├── .editorconfig
 ├── configs/
-│   ├── prototype.yaml
-│   └── experiment.yaml
 ├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── RESEARCH_PLAN.md
-│   ├── EXPERIMENTS.md
-│   ├── DECISIONS.md
-│   └── GLOSSARY.md
 ├── ccn_mecad/
-│   ├── __init__.py
 │   ├── core/
 │   ├── cognition/
 │   ├── clouds/
-│   ├── memory/
 │   ├── routing/
+│   ├── memory/
 │   ├── integration/
 │   ├── training/
 │   └── evaluation/
-├── datasets/
-│   └── README.md
 ├── scripts/
-│   ├── check_environment.py
-│   └── run_smoke_test.py
 ├── tests/
 │   ├── unit/
 │   └── integration/
+├── datasets/
 ├── benchmarks/
-│   └── README.md
 ├── experiments/
-│   └── README.md
 └── results/
-    └── .gitkeep
-```
+\`\`\`
 
-## 9. Development principles
+## Research references
 
-- PyTorch is the initial research implementation; optimize only after profiling.
-- Keep model components independently testable and expose stable interfaces.
-- Keep shared parameters explicit; avoid accidental copies of shared modules.
-- Make routing decisions observable and reproducible.
-- Support CPU execution as the reference path.
-- No performance claims without measured baselines.
-- No claim of biological equivalence, emotion, consciousness, or subjective experience.
-- Save experiment configuration, random seed, commit SHA, environment, and metrics with every result.
-- Never commit datasets, model checkpoints, secrets, or machine-specific paths.
+The following works motivate parts of the design; they do not prove that the combined architecture is novel or effective.
 
-## 10. License and attribution
+- [Mamba-2: Transformers are SSMs](https://arxiv.org/abs/2405.21060)
+- [Titans: Learning to Memorize at Test Time](https://arxiv.org/abs/2501.00663)
+- [Sparsely-Gated Mixture-of-Experts](https://arxiv.org/abs/1701.06538)
+- [Modular Networks: Learning to Decompose Neural Computation](https://arxiv.org/abs/1806.04365)
+- [Pathways: Asynchronous Distributed Dataflow for ML](https://arxiv.org/abs/2203.12533)
+- [Switch Transformers](https://arxiv.org/abs/2101.03961)
 
-The project is licensed under **GNU General Public License v3.0 or later**. See [LICENSE](LICENSE). Research papers and third-party implementations retain their own licenses and must be attributed individually. A bibliography and implementation notes belong in the documentation before code is adapted.
+See [docs/RESEARCH_PLAN.md](docs/RESEARCH_PLAN.md) for the current hypothesis and experimental plan.
 
-## 11. Current status
+## License and contribution discipline
 
-This repository is an initial research scaffold. The architecture is specified at a conceptual and mathematical level; the neural modules, training pipeline, GPU backend, and benchmark results remain to be implemented and validated.
+The implementation is licensed under **GNU GPL-3.0-or-later**. Third-party research papers and code retain their own licenses and must be attributed individually.
 
-The first acceptance target is M1: a runnable small model with four clouds, shared operators, a recurrent contextual state, a trainable router, unit tests, and a baseline comparison.
+No capability or efficiency claim is considered validated without reproducible experiments, baseline comparisons, configuration, environment details, and recorded results.
 
----
-
-**Project:** CCN-MECAD  
 **Repository:** https://github.com/kaio2571/CCN-MECAD
